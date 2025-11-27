@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>HOC-MAN</title>
+<style>
+    body {
+        background-color: #111;
+        color: white;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start; /* 上寄せにする */
+        height: 100vh;
+        margin: 0;
+        font-family: 'Courier New', sans-serif;
+        overflow: hidden; /* スクロール禁止 */
+        touch-action: none; /* スマホでの余計な動作を無効化 */
+    }
+    
+    /* タイトルデザイン */
+    h1 { 
+        margin: 10px 0 5px 0; 
+        font-size: 8vw; /* 画面幅に合わせてサイズ変化 */
+        max-font-size: 40px;
+        color: yellow; 
+        text-shadow: 2px 2px 0px #b00; 
+        letter-spacing: 3px;
+    }
+    
+    #score-board { font-size: 20px; margin-bottom: 5px; }
+
+    canvas {
+        background-color: #000;
+        border: 2px solid #1919A6;
+        box-shadow: 0 0 15px #1919A6;
+        display: block;
+        /* スマホの画面幅に合わせて縮小 */
+        width: 95vw; 
+        height: 95vw; /* 正方形を維持 */
+        max-width: 500px;
+        max-height: 500px;
+    }
+    
+    #ui-layer {
+        margin-top: 5px;
+        text-align: center;
+        font-size: 14px;
+        color: #ccc;
+        height: 20px;
+    }
+
+    /* --- スマホ用コントローラー --- */
+    #controls {
+        margin-top: 10px;
+        display: flex; /* 常時表示（PCでもマウスで押せるように） */
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        padding-bottom: 20px;
+    }
+    
+    .d-pad-row {
+        display: flex;
+        gap: 15px;
+    }
+
+    .btn {
+        width: 65px;
+        height: 65px;
+        background: rgba(255, 255, 255, 0.15);
+        border: 2px solid rgba(255, 255, 255, 0.3);
+        border-radius: 50%; /* 丸いボタン */
+        color: white;
+        font-size: 24px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        user-select: none; /* 文字選択防止 */
+        -webkit-tap-highlight-color: transparent; /* タップ時のハイライト消去 */
+        transition: background 0.1s;
+    }
+
+    .btn:active, .btn.pressed {
+        background: rgba(255, 255, 0, 0.5); /* 押した時に黄色く光る */
+        border-color: yellow;
+    }
+
+</style>
+</head>
+<body>
+
+    <h1>HOC-MAN</h1>
+    <div id="score-board">SCORE: <span id="score">0</span></div>
+    
+    <canvas id="gameCanvas" width="800" height="800"></canvas>
+    
+    <div id="ui-layer">
+        <div id="msg">TAP ARROWS TO START</div>
+    </div>
+
+    <div id="controls">
+        <div class="d-pad-row">
+            <div class="btn" id="btn-up">▲</div>
+        </div>
+        <div class="d-pad-row">
+            <div class="btn" id="btn-left">◀</div>
+            <div class="btn" style="visibility: hidden;"></div> <div class="btn" id="btn-right">▶</div>
+        </div>
+        <div class="d-pad-row">
+            <div class="btn" id="btn-down">▼</div>
+        </div>
+    </div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const msgEl = document.getElementById("msg");
+
+    // --- 設定 ---
+    const TILE = 40; 
+    const COLS = 20;
+    const ROWS = 20;
+    
+    let gameRunning = false;
+    let score = 0;
+    let totalDots = 0;
+    let updateInterval;
+
+    // --- 画像読み込み ---
+    const playerImg = new Image(); playerImg.src = "player.png";
+    let playerLoaded = false; playerImg.onload = () => { playerLoaded = true; };
+
+    const enemyImg = new Image(); enemyImg.src = "enemy.png";
+    let enemyLoaded = false; enemyImg.onload = () => { enemyLoaded = true; };
+
+    // --- マップデータ ---
+    const rawMap = [
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1],
+        [1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1],
+        [1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1],
+        [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+        [1,0,1,1,0,1,0,1,1,1,1,1,1,0,1,0,1,1,0,1],
+        [1,0,0,0,0,1,0,0,0,1,1,0,0,0,1,0,0,0,0,1],
+        [1,1,1,1,0,1,1,1,9,1,1,9,1,1,1,0,1,1,1,1],
+        [1,9,9,1,0,1,9,9,9,9,9,9,9,9,1,0,1,9,9,1],
+        [1,1,1,1,0,1,9,1,1,2,2,1,1,9,1,0,1,1,1,1], 
+        [1,0,0,0,0,0,9,1,2,2,2,2,1,9,0,0,0,0,0,1],
+        [1,1,1,1,0,1,9,1,1,1,1,1,1,9,1,0,1,1,1,1],
+        [1,9,9,1,0,1,9,9,9,9,9,9,9,9,1,0,1,9,9,1],
+        [1,0,0,0,0,0,0,1,1,0,0,1,1,0,0,0,0,0,0,1],
+        [1,0,1,1,0,1,1,1,1,0,0,1,1,1,1,0,1,1,0,1],
+        [1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
+        [1,1,0,1,0,1,0,1,1,1,1,1,1,0,1,0,1,0,1,1],
+        [1,0,0,0,0,1,0,0,0,1,1,0,0,0,1,0,0,0,0,1],
+        [1,0,1,1,1,1,1,1,0,1,1,0,1,1,1,1,1,1,0,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+    ];
+    let map = [];
+
+    // --- キャラクター ---
+    let player = { x: 1, y: 1, dirX: 0, dirY: 0, nextDirX:0, nextDirY:0 };
+    let ghost = { x: 10, y: 9, moveTimer: 0 }; 
+
+    function initGame() {
+        if(updateInterval) clearInterval(updateInterval);
+        score = 0;
+        totalDots = 0;
+        gameRunning = true;
+        player = { x: 1, y: 1, dirX: 0, dirY: 0, nextDirX:0, nextDirY:0 };
+        ghost = { x: 10, y: 9, moveTimer: 0 };
+        
+        map = JSON.parse(JSON.stringify(rawMap));
+        for(let r=0; r<ROWS; r++){
+            for(let c=0; c<COLS; c++){
+                if(map[r][c] === 0) totalDots++;
+            }
+        }
+        
+        scoreEl.innerText = score;
+        msgEl.innerText = "GO! ESCAPE!";
+        
+        updateInterval = setInterval(() => {
+            if (gameRunning) {
+                update();
+                draw();
+            }
+        }, 100); // スピード調整
+        draw(); 
+    }
+
+    // --- 入力処理 (スマホ & PC両対応) ---
+    function handleInput(key) {
+        if(!gameRunning) {
+            initGame();
+            return;
+        }
+        if (key === "ArrowUp")    { player.nextDirX = 0; player.nextDirY = -1; }
+        if (key === "ArrowDown")  { player.nextDirX = 0; player.nextDirY = 1; }
+        if (key === "ArrowLeft")  { player.nextDirX = -1; player.nextDirY = 0; }
+        if (key === "ArrowRight") { player.nextDirX = 1; player.nextDirY = 0; }
+    }
+
+    // キーボード操作
+    document.addEventListener("keydown", (e) => {
+        if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)){
+            e.preventDefault();
+            handleInput(e.key);
+        }
+        if(e.key === "Enter") initGame();
+    });
+
+    // スマホボタン操作設定
+    function setupTouchButton(id, key) {
+        const btn = document.getElementById(id);
+        
+        // タッチ開始時 (スマホ)
+        btn.addEventListener("touchstart", (e) => {
+            e.preventDefault(); // 拡大などを防ぐ
+            btn.classList.add("pressed");
+            handleInput(key);
+        }, {passive: false});
+
+        // クリック時 (PCマウス)
+        btn.addEventListener("mousedown", (e) => {
+            btn.classList.add("pressed");
+            handleInput(key);
+        });
+
+        // 指を離した時
+        const release = () => btn.classList.remove("pressed");
+        btn.addEventListener("touchend", release);
+        btn.addEventListener("mouseup", release);
+        btn.addEventListener("mouseleave", release);
+    }
+
+    setupTouchButton("btn-up", "ArrowUp");
+    setupTouchButton("btn-down", "ArrowDown");
+    setupTouchButton("btn-left", "ArrowLeft");
+    setupTouchButton("btn-right", "ArrowRight");
+
+
+    // --- 更新処理 ---
+    function update() {
+        // プレイヤー移動
+        if (map[player.y + player.nextDirY][player.x + player.nextDirX] !== 1) {
+            player.dirX = player.nextDirX;
+            player.dirY = player.nextDirY;
+        }
+        let nextX = player.x + player.dirX;
+        let nextY = player.y + player.dirY;
+
+        if (map[nextY][nextX] !== 1) {
+            player.x = nextX;
+            player.y = nextY;
+            if (map[player.y][player.x] === 0) {
+                map[player.y][player.x] = 9;
+                score += 10;
+                scoreEl.innerText = score;
+                totalDots--;
+                if (totalDots <= 0) gameOver(true);
+            }
+        }
+
+        // 敵の移動
+        ghost.moveTimer++;
+        if (ghost.moveTimer % 2 === 0) { 
+            let gx = ghost.x;
+            let gy = ghost.y;
+            let candidates = [];
+            if (map[gy-1][gx] !== 1) candidates.push({x:gx, y:gy-1});
+            if (map[gy+1][gx] !== 1) candidates.push({x:gx, y:gy+1});
+            if (map[gy][gx-1] !== 1) candidates.push({x:gx-1, y:gy});
+            if (map[gy][gx+1] !== 1) candidates.push({x:gx+1, y:gy});
+            
+            if(candidates.length > 0){
+                candidates.sort((a,b) => {
+                    let distA = Math.abs(player.x - a.x) + Math.abs(player.y - a.y);
+                    let distB = Math.abs(player.x - b.x) + Math.abs(player.y - b.y);
+                    return distA - distB;
+                });
+                ghost.x = candidates[0].x;
+                ghost.y = candidates[0].y;
+            }
+        }
+
+        if (player.x === ghost.x && player.y === ghost.y) {
+            gameOver(false);
+        }
+    }
+
+    // --- 描画処理 ---
+    function drawCircularImage(img, x, y) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x * TILE + TILE/2, y * TILE + TILE/2, TILE/2, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+        ctx.drawImage(img, x * TILE, y * TILE, TILE, TILE);
+        ctx.restore();
+    }
+
+    function draw() {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+                if (map[r][c] === 1) {
+                    ctx.fillStyle = "#1919A6";
+                    ctx.fillRect(c * TILE, r * TILE, TILE-1, TILE-1);
+                } else if (map[r][c] === 0) {
+                    ctx.fillStyle = "#FFB897";
+                    ctx.beginPath();
+                    ctx.arc(c * TILE + TILE/2, r * TILE + TILE/2, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        if (playerLoaded) drawCircularImage(playerImg, player.x, player.y);
+        else {
+            ctx.fillStyle = "yellow";
+            ctx.beginPath(); ctx.arc(player.x * TILE + TILE/2, player.y * TILE + TILE/2, TILE/2, 0, Math.PI * 2); ctx.fill();
+        }
+
+        if (enemyLoaded) drawCircularImage(enemyImg, ghost.x, ghost.y);
+        else {
+            ctx.fillStyle = "red";
+            ctx.beginPath(); ctx.arc(ghost.x * TILE + TILE/2, ghost.y * TILE + TILE/2, TILE/2, 0, Math.PI * 2); ctx.fill();
+        }
+    }
+
+    function gameOver(isClear) {
+        gameRunning = false;
+        clearInterval(updateInterval);
+        ctx.fillStyle = "rgba(0, 0, 0, 0.8)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.fillStyle = isClear ? "lime" : "red";
+        ctx.font = "bold 80px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(isClear ? "WIN!" : "LOSE", canvas.width/2, canvas.height/2);
+        
+        msgEl.innerText = isClear ? "SUCCESS!" : "TRY AGAIN";
+    }
+
+    // ゲーム開始前の待機画面
+    function showStartScreen() {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "white";
+        ctx.font = "40px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("PRESS BUTTON", canvas.width/2, canvas.height/2);
+    }
+    showStartScreen();
+
+</script>
+</body>
+</html>
